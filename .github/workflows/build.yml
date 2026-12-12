@@ -1,0 +1,68 @@
+name: Build
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang mold pkg-config \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build (release)
+        run: YTM_GUI_BUILD="${GITHUB_REF_NAME}@${GITHUB_SHA::7}" cargo build --release --locked
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/ytm-gui install.sh README.md dist/
+          tar -C dist -czf ytm-gui-linux-x86_64.tar.gz .
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ytm-gui-linux-x86_64
+          path: ytm-gui-linux-x86_64.tar.gz
+          retention-days: 7
+
+      - name: Publish dev build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dev-latest --yes --cleanup-tag || true
+          gh release create dev-latest ytm-gui-linux-x86_64.tar.gz \
+            --prerelease --target "$GITHUB_SHA" --title "Dev build" \
+            --notes "Latest build of the dev branch (${GITHUB_SHA::7}). Replaced on every push."
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ytm-gui-linux-x86_64.tar.gz
+          generate_release_notes: true
